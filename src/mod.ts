@@ -19,4 +19,4 @@ export type { ArtifactHandle, MountOptions } from "./host/mount.ts";
 export { createEndpoint, SandboxError } from "./bridge.ts";
 export type { Remote, RemoteStream } from "./bridge.ts";
 export { PROTOCOL } from "./protocol.ts";
-export type { CompiledArtifact, Theme } from "./protocol.ts";
+export type { CompiledArtifact, CompiledLibrary, Theme } from "./protocol.ts";

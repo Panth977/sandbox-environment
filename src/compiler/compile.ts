@@ -16,7 +16,7 @@
  * @module
  */
 import { PROTOCOL } from "../protocol.ts";
-import type { ArtifactManifest, CompiledArtifact } from "../protocol.ts";
+import type { ArtifactManifest, CompiledArtifact, CompiledLibrary } from "../protocol.ts";
 import { rewriteSpecifiers, scanSpecifiers } from "./lexer.ts";
 
 /** Source files keyed by path (`/index.tsx`, `/lib/util.ts`, `/manifest.json`…). */
@@ -92,7 +92,27 @@ export interface CompileOptions {
   sourcemap?: boolean;
   /** Bare specifiers provided by the runtime (never sent to the CDN). Default: `@panth977/sandbox/*`. */
   provided?(specifier: string): boolean;
+  /** Names of host libraries (see {@link compileLibrary}): `name` and `name/…` are provided by the host, never sent to the CDN. */
+  libraries?: string[];
 }
+
+export interface CompileLibraryOptions extends Omit<CompileOptions, "entry"> {
+  /** The import name artifacts use, e.g. `@acme/ui`. */
+  name: string;
+  /** Entry of `name` itself. Default: the first of /index.(tsx|ts|jsx|js|svelte). */
+  entry?: string;
+  /** Subpath exports: `./x` → source file (e.g. `{ "./forms": "/forms.ts" }`), imported as `name/x`. */
+  exports?: Record<string, string>;
+}
+
+export interface CompileLibraryResult {
+  ok: boolean;
+  library?: CompiledLibrary;
+  diagnostics: Diagnostic[];
+  files: string[];
+}
+
+const LIBRARY_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 /** Versions used when neither the manifest nor the options name one. */
 export const DEFAULT_VERSIONS: Record<string, string> = {
@@ -229,7 +249,49 @@ const BUILTIN: Plugin[] = [
 // ---- compile -------------------------------------------------------------
 
 /** Compiles source files into an artifact. Never throws; problems come back as diagnostics. */
-export async function compile(input: SourceFiles, options: CompileOptions = {}): Promise<CompileResult> {
+export function compile(input: SourceFiles, options: CompileOptions = {}): Promise<CompileResult> {
+  return build(input, options, null).then(({ result }) => result);
+}
+
+/**
+ * Compiles the host's own code (components, helpers…) into a library every
+ * artifact can import by `name` (pass it to `mount({ libraries })`, and its name
+ * to the artifact's `compile({ libraries })`). Module keys live under
+ * `sbx:/@lib/<name>/`, so they never collide with an artifact's. Bare imports
+ * go to the CDN as usual: compile the library and its artifacts with the same
+ * `dependencies` so they share one runtime (one svelte, one react).
+ */
+export async function compileLibrary(input: SourceFiles, options: CompileLibraryOptions): Promise<CompileLibraryResult> {
+  if (!LIBRARY_NAME.test(options.name ?? "")) {
+    return { ok: false, diagnostics: [{ message: `Invalid library name "${options.name}" (use a package name such as @acme/ui)`, severity: "error", source: "manifest" }], files: [] };
+  }
+  const exportsIn = Object.entries(options.exports ?? {});
+  for (const [sub] of exportsIn) {
+    if (!/^\.\/[a-z0-9._/-]+$/i.test(sub)) {
+      return { ok: false, diagnostics: [{ message: `Invalid export "${sub}" (use ./name)`, severity: "error", source: "manifest" }], files: [] };
+    }
+  }
+  const { result, keyOf } = await build(input, options, { name: options.name, extra: exportsIn.map(([, p]) => p) });
+  if (!result.artifact) return { ok: false, diagnostics: result.diagnostics, files: result.files };
+  const a = result.artifact;
+  const library: CompiledLibrary = {
+    protocol: a.protocol,
+    name: options.name,
+    entry: a.entry,
+    exports: Object.fromEntries(exportsIn.map(([sub, p]) => [sub, keyOf(normalizePath(p))])),
+    modules: a.modules,
+    css: a.css,
+    imports: a.imports,
+  };
+  return { ok: true, library, diagnostics: result.diagnostics, files: result.files };
+}
+
+async function build(
+  input: SourceFiles,
+  options: CompileOptions,
+  lib: { name: string; extra: string[] } | null,
+): Promise<{ result: CompileResult; keyOf: (path: string) => string }> {
+  const keyOf = (path: string) => (lib ? moduleKey(`/@lib/${lib.name}${path}`) : moduleKey(path));
   const files: SourceFiles = {};
   for (const [p, c] of Object.entries(input)) files[normalizePath(p)] = c;
   const diagnostics: Diagnostic[] = [];
@@ -253,7 +315,9 @@ export async function compile(input: SourceFiles, options: CompileOptions = {}):
   const jsx = options.jsx ?? (manifest.jsx as "react" | "preact" | undefined) ??
     ((manifest.dependencies as Record<string, string> | undefined)?.preact && !(manifest.dependencies as Record<string, string>)?.react ? "preact" : "react");
   const cdn = options.cdn ?? esmSh;
-  const provided = options.provided ?? ((s: string) => s === "@panth977/sandbox" || s.startsWith("@panth977/sandbox/"));
+  const runtimeProvided = options.provided ?? ((s: string) => s === "@panth977/sandbox" || s.startsWith("@panth977/sandbox/"));
+  const libs = options.libraries ?? [];
+  const provided = (s: string) => runtimeProvided(s) || libs.some((n) => s === n || s.startsWith(n + "/"));
   const sourcemap = options.sourcemap ?? true;
 
   let tsPromise: Promise<TsLike> | null = null;
@@ -283,8 +347,10 @@ export async function compile(input: SourceFiles, options: CompileOptions = {}):
   entry = entry ? normalizePath(entry) : ENTRY_CANDIDATES.find((c) => c in files);
   if (!entry || !(entry in files)) {
     err({ message: entry ? `Entry ${entry} not found` : "No entry file (add /index.tsx, /index.js, /App.svelte… or manifest.entry)", source: "resolve" });
-    return { ok: false, diagnostics, files: [] };
+    return { result: { ok: false, diagnostics, files: [] }, keyOf };
   }
+  const extra = (lib?.extra ?? []).map(normalizePath);
+  for (const p of extra) if (!(p in files)) err({ message: `Export ${p} not found`, source: "resolve" });
 
   const modules: Record<string, string> = {};
   const imports: Record<string, string> = {};
@@ -339,7 +405,7 @@ export async function compile(input: SourceFiles, options: CompileOptions = {}):
           return undefined;
         }
         children.push(target);
-        return moduleKey(target);
+        return keyOf(target);
       }
       if (/^(https?:|data:|blob:)/.test(spec)) {
         if (spec.startsWith("http")) imports[spec] = spec;
@@ -360,23 +426,24 @@ export async function compile(input: SourceFiles, options: CompileOptions = {}):
       imports[spec] = cdn(name, version, sub);
       return undefined;
     });
-    modules[moduleKey(path)] = rewritten;
+    modules[keyOf(path)] = rewritten;
     for (const c of children) await load(c);
   }
 
   await load(entry);
+  for (const p of extra) if (p in files) await load(p);
   const htmlBody = files["/index.html"] ? extractBody(files["/index.html"]) : undefined;
   const ok = !diagnostics.some((d) => d.severity === "error");
   const artifact: CompiledArtifact = {
     protocol: PROTOCOL,
-    entry: moduleKey(entry),
+    entry: keyOf(entry),
     modules,
     css: [],
     imports,
     ...(htmlBody !== undefined ? { html: htmlBody } : {}),
     manifest: { ...manifest, entry },
   };
-  return { ok, artifact: ok ? artifact : undefined, diagnostics, files: order };
+  return { result: { ok, artifact: ok ? artifact : undefined, diagnostics, files: order }, keyOf };
 }
 
 /** The inside of `<body>` of an HTML file (scripts removed: the entry is the script). */

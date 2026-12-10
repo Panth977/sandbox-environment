@@ -258,6 +258,44 @@ mount(el, {
 });
 ```
 
+## Host libraries
+
+Custom elements suit any framework. When host and artifacts share one (say Svelte), the host
+can hand them its components as a **library** instead: real components, imported by name, with
+props, callbacks and context working as in any app. The host compiles the library once, the
+sandbox delivers it into every artifact and maps its name in the import map.
+
+```ts
+import { compile, compileLibrary } from "@panth977/sandbox/compiler";
+
+// host: its own components (sandbox-safe code: no host globals, talk to the host through `host`)
+const { library } = await compileLibrary(
+  { "/index.ts": `export { default as OrgPicker } from "./OrgPicker.svelte";`, "/OrgPicker.svelte": "…", "/forms.ts": "…" },
+  { name: "@acme/ui", exports: { "./forms": "/forms.ts" }, dependencies: { svelte: "5" } },
+);
+
+// artifacts: compiled with the library's name, so it never goes to the CDN
+const { artifact } = await compile(files, { libraries: ["@acme/ui"], dependencies: { svelte: "5" } });
+mount(el, { artifact, api, libraries: [library!] });
+```
+
+```svelte
+<script>
+  import { OrgPicker } from "@acme/ui";          // the library itself
+  import { fieldCount } from "@acme/ui/forms";   // a subpath export
+</script>
+<OrgPicker value={org} onchange={(v) => (org = v)} />
+```
+
+- Library modules live under `sbx:/@lib/<name>/`, so they never collide with an artifact's.
+- Bare imports are shared: compile library and artifacts with the same `dependencies` so both get
+  one svelte (or react) runtime. When they differ, the artifact's URL wins and `mount` warns
+  through `onConsole`.
+- The library's global CSS (CSS files it imports) is added before the artifact runs.
+- The dev engine takes `libraries` like `mount` and adds their names to its compile; give their
+  types with `ambientTypes` (`declare module "@acme/ui" { … }`).
+- A library is code running *inside* the sandbox with the artifact's permissions, nothing more.
+
 ## Security model
 
 - `sandbox="allow-scripts"` — never `allow-same-origin` (the library refuses it).

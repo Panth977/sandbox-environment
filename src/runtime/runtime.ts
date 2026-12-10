@@ -214,6 +214,7 @@ async function start() {
     if (pack.elements || pack.tags) lazyPack(pack);
     else await loadPack(pack)();
   }
+  for (const lib of boot.libraries ?? []) for (const css of lib.css) addCss(css);
   for (const css of boot.artifact.css) addCss(css);
   try {
     await import(urls[boot.artifact.entry] ?? boot.artifact.entry);

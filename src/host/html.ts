@@ -10,7 +10,9 @@ import { PROTOCOL } from "../protocol.ts";
 /**
  * The loader: a tiny self-contained script inside the sandbox. It waits for the
  * host's boot message (only from `parent`, only once), turns every module
- * source into a `blob:` URL, installs one import map, and starts the runtime.
+ * source into a `blob:` URL, installs one import map (the artifact's bare
+ * imports first, then what host libraries add, then each library's name), and
+ * starts the runtime.
  */
 export const LOADER_JS = `(()=>{
 const nonce=document.currentScript&&document.currentScript.nonce||"";
@@ -19,11 +21,14 @@ addEventListener("message",(e)=>{
   const d=e.data;
   if(booted||e.source!==parent||!d||d.$sbx!==${PROTOCOL}||d.t!=="boot"||!e.ports||!e.ports[0])return;
   booted=true;
-  const b=d.boot,urls={},imports={};
+  const b=d.boot,urls={},imports={},libs=b.libraries||[];
   const mods=Object.assign({},b.runtime,b.artifact.modules);
+  for(const l of libs)Object.assign(mods,l.modules);
   for(const k of Object.keys(mods))urls[k]=URL.createObjectURL(new Blob([mods[k]],{type:"text/javascript"}));
   Object.assign(imports,b.artifact.imports||{});
+  for(const l of libs)for(const k of Object.keys(l.imports||{}))if(!(k in imports))imports[k]=l.imports[k];
   for(const k of Object.keys(b.specifiers||{}))if(urls[b.specifiers[k]])imports[k]=urls[b.specifiers[k]];
+  for(const l of libs){if(urls[l.entry])imports[l.name]=urls[l.entry];for(const s of Object.keys(l.exports||{}))if(urls[l.exports[s]])imports[l.name+s.slice(1)]=urls[l.exports[s]];}
   Object.assign(imports,urls);
   const m=document.createElement("script");
   m.type="importmap";m.nonce=nonce;m.textContent=JSON.stringify({imports});

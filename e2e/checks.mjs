@@ -1,5 +1,14 @@
 // Assertions per e2e page: (results, expect) => void
 export const CHECKS = {
+  library(r, expect) {
+    expect(!r.errors.length, `errors: ${r.errors.join(" | ")}`);
+    expect(r.importsHaveLib === false, "the library's name stays out of the artifact's import map");
+    expect(r.text === "Go · artifact-ctx · 1", `library component rendered with the artifact's props and context: one svelte runtime (${r.text})`);
+    expect(r.picked === 2, `library called the host and the artifact's callback (${r.picked})`);
+    expect(r.fields === 2, "subpath export @host/ui/forms");
+    expect(r.color === "rgb(1, 2, 3)", `library CSS applied (${r.color})`);
+    expect(r.protocolWarn === true, "a library for another protocol is refused with a warning");
+  },
   render(r, expect) {
     expect(r.readyResolved, "ready promise resolved");
     expect(r.reported, "artifact reported results");

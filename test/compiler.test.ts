@@ -110,3 +110,39 @@ test("a TypeScript syntax error fails the build (the last good one keeps running
   assert.equal(r.ok, false);
   assert.ok(r.diagnostics.some((d) => d.severity === "error" && d.line === 2));
 });
+
+test("compileLibrary: keys under sbx:/@lib/<name>/, subpath exports, bare imports to the CDN", async () => {
+  const { compileLibrary } = await import("../src/compiler/compile.ts");
+  const r = await compileLibrary({
+    "/index.js": `export { Button } from "./button.js";\nimport "./ui.css";`,
+    "/button.js": `import { host } from "@panth977/sandbox/artifact";\nimport { h } from "preact";\nexport const Button = () => h("button", null, "ok");`,
+    "/forms.js": `export const Field = 1;`,
+    "/ui.css": `.b { color: red }`,
+  }, { name: "@acme/ui", exports: { "./forms": "/forms.js" }, dependencies: { preact: "10.1" } });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics));
+  const l = r.library!;
+  assert.equal(l.name, "@acme/ui");
+  assert.equal(l.entry, "sbx:/@lib/@acme/ui/index.js");
+  assert.deepEqual(l.exports, { "./forms": "sbx:/@lib/@acme/ui/forms.js" });
+  assert.deepEqual(Object.keys(l.modules).sort(), ["sbx:/@lib/@acme/ui/button.js", "sbx:/@lib/@acme/ui/forms.js", "sbx:/@lib/@acme/ui/index.js", "sbx:/@lib/@acme/ui/ui.css.js"]);
+  assert.match(l.modules["sbx:/@lib/@acme/ui/index.js"], /"sbx:\/@lib\/@acme\/ui\/button\.js"/);
+  assert.equal(l.imports.preact, "https://esm.sh/preact@10.1");
+  assert.equal(l.imports["@panth977/sandbox/artifact"], undefined);
+});
+
+test("compileLibrary: rejects a bad name, a bad export and a missing export file", async () => {
+  const { compileLibrary } = await import("../src/compiler/compile.ts");
+  assert.equal((await compileLibrary({ "/index.js": "" }, { name: "Not A Name" })).ok, false);
+  assert.equal((await compileLibrary({ "/index.js": "" }, { name: "ui", exports: { forms: "/f.js" } })).ok, false);
+  const r = await compileLibrary({ "/index.js": "" }, { name: "ui", exports: { "./f": "/f.js" } });
+  assert.equal(r.ok, false);
+  assert.match(r.diagnostics[0].message, /Export \/f\.js not found/);
+});
+
+test("libraries option: the host's names (and subpaths) stay out of the import map", async () => {
+  const r = await compile({ "/index.js": `import { Button } from "@acme/ui";\nimport { Field } from "@acme/ui/forms";\nimport x from "@acme/uikit";` }, { libraries: ["@acme/ui"] });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics));
+  assert.equal(r.artifact!.imports["@acme/ui"], undefined);
+  assert.equal(r.artifact!.imports["@acme/ui/forms"], undefined);
+  assert.match(r.artifact!.imports["@acme/uikit"], /esm\.sh\/@acme\/uikit@latest/);
+});

@@ -1,0 +1,74 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>e2e: host libraries</title></head>
+<body>
+<div id="slot" style="width:600px"></div>
+<script type="module">
+import { mount } from "/dist/host/mod.js";
+import { compile, compileLibrary } from "/dist/compiler/mod.js";
+
+const R = (window.__results = { done: false, log: [], errors: [], console: [] });
+const deps = { svelte: "5" };
+try {
+  // the host's own components: a Svelte button that reads the artifact's context and calls the host
+  const lib = await compileLibrary({
+    "/index.ts": `export { default as HostButton } from "./HostButton.svelte";\nimport "./lib.css";`,
+    "/HostButton.svelte": `<script>
+  import { getContext } from "svelte";
+  import { host } from "@panth977/sandbox/artifact";
+  let { label, onpick } = $props();
+  const who = getContext("who");
+  let n = $state(0);
+  async function click() { n++; onpick?.(await host.double(n)); }
+<\/script>
+<button class="host-btn" id="hb" onclick={click}>{label} · {who} · {n}</button>`,
+    "/forms.ts": `export const fieldCount = (o) => Object.keys(o).length;`,
+    "/lib.css": `.host-btn { color: rgb(1, 2, 3); }`,
+  }, { name: "@host/ui", exports: { "./forms": "/forms.ts" }, dependencies: deps });
+  if (!lib.ok) throw new Error("library: " + JSON.stringify(lib.diagnostics));
+
+  const art = await compile({
+    "/App.svelte": `<script>
+  import { setContext } from "svelte";
+  import { HostButton } from "@host/ui";
+  import { fieldCount } from "@host/ui/forms";
+  import { host } from "@panth977/sandbox/artifact";
+  setContext("who", "artifact-ctx");
+  let picked = $state(null);
+  $effect(() => { if (picked !== null) host.report({ picked, text: document.getElementById("hb").textContent, fields: fieldCount({ a: 1, b: 2 }), color: getComputedStyle(document.getElementById("hb")).color }); });
+<\/script>
+<HostButton label="Go" onpick={(v) => (picked = v)} />`,
+    "/index.ts": `import { mount } from "svelte";\nimport App from "./App.svelte";\nmount(App, { target: document.getElementById("root") });\nimport { host } from "@panth977/sandbox/artifact";\nsetTimeout(() => document.getElementById("hb").click(), 50);`,
+  }, { libraries: ["@host/ui"], dependencies: deps });
+  if (!art.ok) throw new Error("artifact: " + JSON.stringify(art.diagnostics));
+  R.importsHaveLib = "@host/ui" in art.artifact.imports;
+
+  const reports = [];
+  const finish = () => { if ("picked" in R && "text" in R && "protocolWarn" in R) R.done = true; };
+  const h = mount(document.getElementById("slot"), {
+    artifact: art.artifact,
+    libraries: [lib.library],
+    api: {
+      double: (n) => n * 2,
+      report: (o) => {
+        reports.push(o);
+        Object.assign(R, o);
+        finish();
+      },
+    },
+    onConsole: (e) => R.console.push(e.level + ": " + e.args.join(" ")),
+    onError: (e) => { R.errors.push(e.message); R.done = true; },
+  });
+  // a library the host compiled for another protocol is refused with a warning, not loaded
+  const bad = { ...lib.library, name: "@host/old", protocol: 999 };
+  const warn = [];
+  const h2 = mount(document.body.appendChild(document.createElement("div")), { artifact: art.artifact, libraries: [lib.library, bad], onConsole: (e) => warn.push(e.args.join(" ")) });
+  setTimeout(() => { R.protocolWarn = warn.some((w) => w.includes("@host/old") && w.includes("protocol 999")); h2.destroy(); finish(); }, 2000);
+  setTimeout(() => (R.done = true), 25000);
+} catch (e) {
+  R.errors.push(String(e && e.stack || e));
+  R.done = true;
+}
+</script>
+</body>
+</html>

@@ -644,7 +644,9 @@ export function mountDev(container: HTMLElement, options: DevOptions): DevHandle
     const t0 = performance.now();
     const keep = options.compileFilter;
     const input = keep ? Object.fromEntries(Object.entries(files).filter(([p]) => keep(p))) : files;
-    const result = await compile(input, options.compile);
+    // the host's libraries are provided at mount, never fetched from the CDN
+    const libNames = (options.libraries ?? []).map((l) => l.name);
+    const result = await compile(input, libNames.length ? { ...options.compile, libraries: [...(options.compile?.libraries ?? []), ...libNames] } : options.compile);
     if (destroyed || my !== buildSeq) return result;
     compileProblems = [...result.diagnostics.map((d: Diagnostic) => ({ ...d, severity: d.severity })), ...remoteProblems];
     const ms = Math.round(performance.now() - t0);
