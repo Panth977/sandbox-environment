@@ -32,7 +32,7 @@
  */
 import { mount } from "./mount.ts";
 import type { ArtifactHandle, MountOptions } from "./mount.ts";
-import type { CompiledArtifact, ComponentPackRef, ConsoleEntry, RuntimeErrorEntry, Theme } from "../protocol.ts";
+import type { CompiledArtifact, CompiledLibrary, ComponentPackRef, ConsoleEntry, RuntimeErrorEntry, Theme } from "../protocol.ts";
 import type { Middleware } from "../bridge.ts";
 
 /** The options the element passes to `mount()` (its own event wiring aside). */
@@ -114,6 +114,12 @@ export class SbxArtifactElement extends Base {
   }
   set components(v: ComponentPackRef[] | undefined) {
     this.#set("components", v);
+  }
+  get libraries(): CompiledLibrary[] | undefined {
+    return this.#opts.libraries;
+  }
+  set libraries(v: CompiledLibrary[] | undefined) {
+    this.#set("libraries", v);
   }
   get ui(): boolean | undefined {
     return this.#opts.ui;

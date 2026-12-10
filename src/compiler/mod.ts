@@ -11,8 +11,8 @@
  *
  * @module
  */
-export { compile, DEFAULT_VERSIONS, esmSh, extractBody, moduleKey, normalizePath, splitBare } from "./compile.ts";
-export type { CompileOptions, CompileResult, Diagnostic, Plugin, PluginContext, SourceFiles, SvelteLike, TsLike } from "./compile.ts";
+export { compile, compileLibrary, DEFAULT_VERSIONS, esmSh, extractBody, moduleKey, normalizePath, splitBare } from "./compile.ts";
+export type { CompileLibraryOptions, CompileLibraryResult, CompileOptions, CompileResult, Diagnostic, Plugin, PluginContext, SourceFiles, SvelteLike, TsLike } from "./compile.ts";
 export { rewriteSpecifiers, scanSpecifiers } from "./lexer.ts";
 export type { SpecifierRef } from "./lexer.ts";
 export { compileInWorker, startCompilerWorker } from "./worker.ts";

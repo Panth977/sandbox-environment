@@ -24,6 +24,7 @@ import { isSbx, PROTOCOL } from "../protocol.ts";
 import type {
   BootPayload,
   CompiledArtifact,
+  CompiledLibrary,
   ComponentPackRef,
   ConsoleEntry,
   RuntimeErrorEntry,
@@ -69,6 +70,12 @@ export interface MountOptions {
   meta?: Record<string, unknown>;
   /** Custom-element packs loaded before the artifact (e.g. the host's own components, or `uiPack()`). */
   components?: ComponentPackRef[];
+  /**
+   * The host's own libraries (from `compileLibrary()`): the artifact imports each
+   * one by its name. Compile the artifact with `libraries: [name, …]` so the
+   * compiler leaves those imports to the host.
+   */
+  libraries?: CompiledLibrary[];
   /** Include the built-in UI kit (`@panth977/sandbox/ui`). Default true. */
   ui?: boolean;
   theme?: Theme;
@@ -130,7 +137,33 @@ function scriptOrigins(o: MountOptions): string[] {
     const origin = p.url ? originOf(p.url) : null;
     if (origin) out.push(origin);
   }
+  for (const lib of o.libraries ?? []) {
+    for (const url of Object.values(lib.imports ?? {})) {
+      const origin = originOf(url);
+      if (origin) out.push(origin);
+    }
+  }
   return out;
+}
+
+/** Libraries this host can boot, and the bare imports a library and the artifact name differently. */
+function checkLibraries(o: MountOptions): { libraries: CompiledLibrary[]; problems: string[] } {
+  const problems: string[] = [];
+  const libraries: CompiledLibrary[] = [];
+  const names = new Set<string>();
+  for (const lib of o.libraries ?? []) {
+    if (lib.protocol !== PROTOCOL) problems.push(`Library ${lib.name} was compiled for protocol ${lib.protocol}, host speaks ${PROTOCOL}; it is not loaded`);
+    else if (names.has(lib.name)) problems.push(`Library ${lib.name} is given twice; the first one is used`);
+    else {
+      names.add(lib.name);
+      libraries.push(lib);
+      for (const [spec, url] of Object.entries(lib.imports ?? {})) {
+        const mine = o.artifact.imports?.[spec];
+        if (mine && mine !== url) problems.push(`Library ${lib.name} imports ${spec} from ${url}, the artifact from ${mine}; both use the artifact's (compile both with the same dependencies)`);
+      }
+    }
+  }
+  return { libraries, problems };
 }
 
 /** Calls under `$sbx` are the runtime's own; user middleware never sees them. */
@@ -234,12 +267,15 @@ export function mount<A extends object = Record<string, never>>(container: Eleme
         meta: { ...o.meta },
       });
       const rt = runtimeFor(o.ui !== false);
+      const libs = checkLibraries(o);
+      for (const message of libs.problems) o.onConsole?.({ level: "warn", args: [`[sandbox] ${message}`] });
       const boot: BootPayload = {
         artifact: o.artifact,
         runtime: rt.modules,
         runtimeEntry: RUNTIME_ENTRY,
         specifiers: rt.specifiers,
         components: o.components ?? [],
+        libraries: libs.libraries,
         theme: o.theme ?? {},
         env: o.env ?? {},
         apiShape: apiPaths(o.api ?? {}),

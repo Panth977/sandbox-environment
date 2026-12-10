@@ -96,6 +96,8 @@ export interface BootPayload {
   specifiers: Record<string, string>;
   /** Component packs to load before the artifact: module URLs or inline sources. */
   components: ComponentPackRef[];
+  /** Libraries the host gives the artifact: each one importable under its name. */
+  libraries: CompiledLibrary[];
   /** CSS custom properties and color scheme. */
   theme: Theme;
   /** Values the host makes available as `env` inside the artifact. */
@@ -159,6 +161,29 @@ export interface CompiledArtifact {
   html?: string;
   /** Manifest: name, scopes the artifact asks for, network origins it needs. */
   manifest: ArtifactManifest;
+}
+
+/**
+ * Code the host gives every artifact (its own components, helpers…), compiled by
+ * {@link compileLibrary}. The artifact imports it by `name` like any package; it
+ * shares the artifact's bare imports (one svelte, one react…) and runs inside
+ * the sandbox like the artifact's own code.
+ */
+export interface CompiledLibrary {
+  /** Protocol the library was compiled for. */
+  protocol: number;
+  /** The import name, e.g. `@acme/ui`. `@acme/ui/x` imports the library's `/x` export. */
+  name: string;
+  /** Entry module key of `name` itself. */
+  entry: string;
+  /** Subpath exports: `./x` → module key (from the library's `exports`). */
+  exports: Record<string, string>;
+  /** Module sources keyed by `sbx:/@lib/<name>/…`, so they never collide with an artifact's. */
+  modules: Record<string, string>;
+  /** Global stylesheets (CSS text) injected before the artifact runs. */
+  css: string[];
+  /** Bare specifiers → URLs the library needs (merged with the artifact's; the artifact's win). */
+  imports: Record<string, string>;
 }
 
 export interface ArtifactManifest {

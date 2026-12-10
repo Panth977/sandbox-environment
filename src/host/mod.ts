@@ -11,4 +11,4 @@ export { audit, confirm, dryRun, matchRule, maxArgBytes, rateLimit, scopes } fro
 export type { AuditEntry } from "../middleware.ts";
 export { SandboxError } from "../bridge.ts";
 export type { CallContext, Middleware, Remote, RemoteStream } from "../bridge.ts";
-export type { ArtifactManifest, CompiledArtifact, ComponentPackRef, ConsoleEntry, RuntimeErrorEntry, Theme } from "../protocol.ts";
+export type { ArtifactManifest, CompiledArtifact, CompiledLibrary, ComponentPackRef, ConsoleEntry, RuntimeErrorEntry, Theme } from "../protocol.ts";
